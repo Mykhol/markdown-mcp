@@ -46,7 +46,9 @@ function usageError(message: string): never {
 // dependency the MCP server would never share.
 function parseFlags(argv: string[]): { path: string | undefined; noOpen: boolean } {
   let path: string | undefined;
-  let noOpen = false;
+  // An already-running daemon never sees this process's env (web.ts re-checks
+  // MDV_NO_OPEN only at its own startup), so fold the env into the request.
+  let noOpen = !!process.env.MDV_NO_OPEN;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--path" || arg === "-p") {
