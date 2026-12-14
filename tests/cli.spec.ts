@@ -85,6 +85,31 @@ test("stdin renders through '-'", async () => {
   expect(listed.stdout).toContain("/piped");
 });
 
+test("excalidraw src= inlines the referenced scene file", async () => {
+  const scene = JSON.stringify({
+    type: "excalidraw",
+    version: 2,
+    source: "https://excalidraw.com",
+    elements: [{ type: "rectangle", id: "r1", x: 0, y: 0, width: 10, height: 10 }],
+  });
+  await writeFile(join(workdir, "scene.excalidraw"), scene);
+  await writeFile(join(workdir, "scene-doc.md"), "```excalidraw src=scene.excalidraw\n```\n");
+  const result = await run(["render", join(workdir, "scene-doc.md")]);
+  expect(result.code).toBe(0);
+  // The inlined doc is pushed through a temp sibling file (the source doc
+  // itself is untouched), so the render output names that temp file.
+  expect(result.stdout).toContain(".mdv-inline-");
+});
+
+test("excalidraw src= missing file fails naming the path", async () => {
+  const docPath = join(workdir, "missing-src.md");
+  await writeFile(docPath, "```excalidraw src=does-not-exist.excalidraw\n```\n");
+  const result = await run(["render", docPath]);
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain("does-not-exist.excalidraw");
+  expect(result.stderr).toContain("Cannot read excalidraw src file");
+});
+
 test("clear drops the page it is given and only that page", async () => {
   const cleared = await run(["clear", "/piped"]);
   expect(cleared.code).toBe(0);

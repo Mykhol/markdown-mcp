@@ -403,14 +403,16 @@
       50% { opacity: 1; }
     }
 
-    /* --- Code Block / Mermaid Copy Button --- */
+    /* --- Code Block / Mermaid / Excalidraw Copy Button --- */
     .code-block-wrapper,
-    .mermaid-wrapper {
+    .mermaid-wrapper,
+    .excalidraw-wrapper {
       position: relative;
     }
 
     .code-block-wrapper .copy-btn,
-    .mermaid-wrapper .copy-btn {
+    .mermaid-wrapper .copy-btn,
+    .excalidraw-wrapper .copy-btn {
       position: absolute;
       top: 8px;
       right: 8px;
@@ -431,7 +433,8 @@
     }
 
     .code-block-wrapper:hover .copy-btn,
-    .mermaid-wrapper:hover .copy-btn {
+    .mermaid-wrapper:hover .copy-btn,
+    .excalidraw-wrapper:hover .copy-btn {
       opacity: 1;
     }
 
@@ -449,6 +452,38 @@
       text-align: center;
       padding: 16px 0;
       border: none !important;
+    }
+
+    /* --- Excalidraw --- */
+    pre.excalidraw {
+      background: transparent !important;
+      text-align: center;
+      padding: 16px 0;
+      border: none !important;
+    }
+
+    pre.excalidraw svg {
+      max-width: 100%;
+      height: auto;
+    }
+
+    /* A block that failed to render (bad JSON, etc.) keeps its source text
+       and reads as an ordinary code block again. */
+    pre.excalidraw.excalidraw-fallback {
+      background: var(--color-code-bg) !important;
+      text-align: left;
+      padding: 16px;
+      border: 1px solid var(--color-border) !important;
+      border-radius: 8px !important;
+      overflow-x: auto;
+    }
+
+    .excalidraw-frame {
+      width: 100%;
+      height: 480px;
+      border: 1px solid var(--color-border);
+      border-radius: 8px;
+      background: var(--color-surface);
     }
 
     /* Ensure KaTeX doesn't overflow */
@@ -499,7 +534,8 @@
         max-width: none !important;
       }
       .code-block-wrapper .copy-btn,
-      .mermaid-wrapper .copy-btn { display: none !important; }
+      .mermaid-wrapper .copy-btn,
+      .excalidraw-wrapper .copy-btn { display: none !important; }
       .markdown-body pre,
       .markdown-body code,
       .markdown-body blockquote,
@@ -509,7 +545,7 @@
         print-color-adjust: exact !important;
       }
       /* Avoid breaking inside common elements (only relevant if browser splits anyway) */
-      pre, blockquote, table, .katex-display, pre.mermaid, img {
+      pre, blockquote, table, .katex-display, pre.mermaid, pre.excalidraw, img {
         break-inside: avoid;
         page-break-inside: avoid;
       }
@@ -897,6 +933,20 @@
             '</div>\n';
         }
 
+        // Excalidraw blocks render like mermaid: a wrapper with a copy button
+        // and a <pre> whose content postRender replaces with the scene (SVG or
+        // iframe). The raw source is stashed for the copy button. `info` may
+        // carry src= metadata the CLI inlined server-side; only the language
+        // name matters here, so match the first word.
+        const fenceLang = info.split(/\s+/)[0].toLowerCase();
+        if (fenceLang === 'excalidraw') {
+          const escaped = md.utils.escapeHtml(token.content);
+          return '<div class="excalidraw-wrapper" data-source="' + escaped + '">' +
+            '<button class="copy-btn" aria-label="Copy scene source">Copy</button>' +
+            '<pre class="excalidraw">' + escaped + '</pre>' +
+            '</div>\n';
+        }
+
         // Default rendering — then wrap with copy button
         const rendered = defaultFenceRenderer(tokens, idx, options, env, self);
         return '<div class="code-block-wrapper">' +
@@ -911,16 +961,18 @@
       contentEl.addEventListener('click', function (e) {
         if (!e.target.classList.contains('copy-btn')) return;
 
-        // Code blocks copy their <code> text; mermaid diagrams copy the raw
-        // source stashed on the wrapper (the rendered SVG no longer has it).
+        // Code blocks copy their <code> text; mermaid and excalidraw diagrams
+        // copy the raw source stashed on the wrapper (the rendered SVG no
+        // longer has it).
         let text = null;
         const codeWrapper = e.target.closest('.code-block-wrapper');
         if (codeWrapper) {
           const codeEl = codeWrapper.querySelector('code');
           if (codeEl) text = codeEl.textContent;
         } else {
-          const mermaidWrapper = e.target.closest('.mermaid-wrapper');
-          if (mermaidWrapper) text = mermaidWrapper.dataset.source;
+          // Both diagram wrappers stash the source the same way.
+          const diagram = e.target.closest('.mermaid-wrapper, .excalidraw-wrapper');
+          if (diagram) text = diagram.dataset.source;
         }
         if (text == null) return;
 
@@ -970,6 +1022,68 @@
         });
       }
 
+      // An excalidraw block that failed to render keeps its source text and
+      // reads as an ordinary code block again — the mermaid failure posture.
+      function excalidrawFallback(pre) {
+        pre.classList.add('excalidraw-fallback');
+        return Promise.resolve();
+      }
+
+      // Render one ```excalidraw block. The body is either a single
+      // excalidraw.com URL (embedded as a lazy sandboxed iframe) or scene JSON
+      // (rendered to an inline SVG via Excalidraw). Anything else —
+      // invalid JSON, a missing library, a render error — falls back to a
+      // plain code block instead of a broken diagram.
+      function renderExcalidraw(wrapper) {
+        const pre = wrapper.querySelector('pre.excalidraw');
+        if (!pre || pre.dataset.processed) return Promise.resolve();
+        pre.dataset.processed = '1';
+
+        const source = pre.textContent;
+        const trimmed = source.trim();
+
+        // A single shareable link becomes a lazy sandboxed iframe.
+        const url = /^https?:\/\/\S+$/i.test(trimmed) ? URL.parse(trimmed) : null;
+        if (url && (url.hostname === 'excalidraw.com' || url.hostname.endsWith('.excalidraw.com'))) {
+          const frame = document.createElement('iframe');
+          frame.className = 'excalidraw-frame';
+          frame.loading = 'lazy';
+          frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+          frame.title = 'Excalidraw scene';
+          frame.src = url.href;
+          pre.replaceWith(frame);
+          return Promise.resolve();
+        }
+
+        // Otherwise the body must be scene JSON with elements to draw.
+        let scene = null;
+        try {
+          scene = JSON.parse(source);
+        } catch (err) {
+          return excalidrawFallback(pre);
+        }
+        if (
+          !scene || scene.type !== 'excalidraw' ||
+          !Array.isArray(scene.elements) || scene.elements.length === 0
+        ) {
+          return excalidrawFallback(pre);
+        }
+        // Transparent export background regardless of the scene's own setting.
+        const appState = Object.assign({}, scene.appState, { exportBackground: false });
+        return import('https://esm.sh/@excalidraw/excalidraw@0.18.1')
+          .then(function ({ exportToSvg }) {
+            return exportToSvg(Object.assign({}, scene, { appState }));
+          })
+          .then(function (svg) {
+            pre.textContent = '';
+            pre.appendChild(svg);
+          })
+          .catch(function (err) {
+            console.warn('Excalidraw render error:', err);
+            return excalidrawFallback(pre);
+          });
+      }
+
       function postRender() {
         rewriteRawImageTags(contentEl);
         markStandaloneImages(contentEl);
@@ -985,18 +1099,25 @@
           });
         }
 
-        // Mermaid: render any new diagram blocks. Returns a promise that
-        // resolves once all diagrams are drawn (so callers like the PDF
-        // exporter can wait for them before snapshotting layout).
+        // Excalidraw: render any new scene blocks. Each render returns a
+        // promise, combined below so callers (like the PDF exporter) wait for
+        // every diagram before snapshotting layout.
+        const excalidrawWrappers = contentEl.querySelectorAll('.excalidraw-wrapper');
+        const jobs = Array.prototype.map.call(excalidrawWrappers, renderExcalidraw);
+
+        // Mermaid: render any new diagram blocks.
         const mermaidEls = contentEl.querySelectorAll('pre.mermaid:not([data-processed])');
         if (mermaidEls.length > 0) {
-          return mermaid.run({ nodes: mermaidEls })
-            .then(function () { fixMermaidLabelContrast(contentEl); })
-            .catch(function (err) {
-              console.warn('Mermaid render error:', err);
-            });
+          jobs.push(
+            mermaid.run({ nodes: mermaidEls })
+              .then(function () { fixMermaidLabelContrast(contentEl); })
+              .catch(function (err) {
+                console.warn('Mermaid render error:', err);
+              }),
+          );
         }
-        return Promise.resolve();
+        if (jobs.length === 0) return Promise.resolve();
+        return Promise.all(jobs).then(function () {});
       }
 
       function showContent(show) {

@@ -52,6 +52,112 @@ test("renders a Mermaid diagram into an SVG", async ({ page }) => {
   await expect(page.locator("pre.mermaid svg")).toBeVisible();
 });
 
+test("renders an Excalidraw scene into an SVG", async ({ page }) => {
+  const scene = {
+    type: "excalidraw",
+    version: 2,
+    source: "https://excalidraw.com",
+    elements: [
+      {
+        id: "rect-1",
+        type: "rectangle",
+        x: 40,
+        y: 40,
+        width: 160,
+        height: 80,
+        angle: 0,
+        strokeColor: "#1e1e1e",
+        backgroundColor: "#a5d8ff",
+        fillStyle: "solid",
+        strokeWidth: 2,
+        strokeStyle: "solid",
+        roughness: 1,
+        opacity: 100,
+        groupIds: [],
+        seed: 42,
+        version: 1,
+        versionNonce: 1,
+        isDeleted: false,
+        boundElements: null,
+        updated: 1,
+        link: null,
+        locked: false,
+      },
+      {
+        id: "text-1",
+        type: "text",
+        x: 80,
+        y: 70,
+        width: 80,
+        height: 20,
+        angle: 0,
+        strokeColor: "#1e1e1e",
+        backgroundColor: "transparent",
+        fillStyle: "solid",
+        strokeWidth: 1,
+        strokeStyle: "solid",
+        roughness: 1,
+        opacity: 100,
+        groupIds: [],
+        seed: 43,
+        version: 1,
+        versionNonce: 1,
+        isDeleted: false,
+        boundElements: null,
+        updated: 1,
+        link: null,
+        locked: false,
+        fontSize: 20,
+        fontFamily: 1,
+        text: "Hello",
+        textAlign: "left",
+        verticalAlign: "top",
+        containerId: null,
+        originalText: "Hello",
+        lineHeight: 1.25,
+      },
+    ],
+  };
+  pushContent("```excalidraw\n" + JSON.stringify(scene) + "\n```\n", "/");
+  await page.goto(baseUrl);
+  await expect(page.locator(".excalidraw-wrapper svg")).toBeVisible();
+});
+
+test("embeds an excalidraw.com URL as a lazy sandboxed iframe", async ({ page }) => {
+  const url = "https://excalidraw.com/#json=abc123";
+  await page.route("https://excalidraw.com/", (route) => route.fulfill({ body: "Scene" }));
+  pushContent("```excalidraw\n" + url + "\n```\n", "/");
+  await page.goto(baseUrl);
+  const frame = page.locator(".excalidraw-wrapper iframe.excalidraw-frame");
+  await expect(frame).toBeVisible();
+  await expect(frame).toHaveAttribute("loading", "lazy");
+  await expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-same-origin");
+  await expect(frame).toHaveAttribute("src", url);
+});
+
+test("does not embed links that only mention excalidraw.com", async ({ page }) => {
+  const url = "https://example.com/excalidraw.com";
+  pushContent("```excalidraw\n" + url + "\n```\n", "/");
+  await page.goto(baseUrl);
+  await expect(page.locator(".excalidraw-wrapper pre")).toContainText(url);
+  await expect(page.locator(".excalidraw-wrapper iframe")).toHaveCount(0);
+});
+
+test("invalid Excalidraw JSON stays an ordinary code block", async ({ page }) => {
+  pushContent("```excalidraw\nnot json at all\n```\n", "/");
+  await page.goto(baseUrl);
+  await expect(page.locator(".excalidraw-wrapper svg")).toHaveCount(0);
+  await expect(page.locator(".excalidraw-wrapper iframe")).toHaveCount(0);
+  await expect(page.locator(".excalidraw-wrapper pre")).toContainText("not json at all");
+});
+
+test("an Excalidraw scene without elements stays an ordinary code block", async ({ page }) => {
+  pushContent('```excalidraw\n{"type":"excalidraw","version":2,"elements":[]}\n```\n', "/");
+  await page.goto(baseUrl);
+  await expect(page.locator(".excalidraw-wrapper svg")).toHaveCount(0);
+  await expect(page.locator(".excalidraw-wrapper pre")).toContainText('"elements":[]');
+});
+
 test("Mermaid node labels contrast with custom fills in dark mode", async ({ page }) => {
   // A light custom fill (`style B fill:#ffcccc`) must get dark label text,
   // while a dark default node keeps light text. Regression for white-on-pink.
@@ -235,6 +341,9 @@ test.describe("images", () => {
   });
 
   test("leaves remote and data URLs untouched", async ({ page }) => {
+    await page.route("https://example.com/a.png", (route) =>
+      route.fulfill({ contentType: "image/svg+xml", body: SVG_FIXTURE }),
+    );
     const dataUrl = `data:image/svg+xml;base64,${Buffer.from(SVG_FIXTURE).toString("base64")}`;
     pushContent(`![remote](https://example.com/a.png)\n\n![inline](${dataUrl})\n`, "/");
     await page.goto(baseUrl);

@@ -1,6 +1,6 @@
 # Markdown Viewer MCP Server
 
-An MCP server and a CLI that render markdown in a browser window with live updates. Supports Mermaid diagrams, KaTeX math, syntax-highlighted code blocks, tables, images, and GitHub-flavored markdown.
+An MCP server and a CLI that render markdown in a browser window with live updates. Supports Mermaid and Excalidraw diagrams, KaTeX math, syntax-highlighted code blocks, tables, images, and GitHub-flavored markdown.
 
 ![screenshot](screenshot.png)
 
@@ -139,6 +139,48 @@ Only image file types are served (`png`, `jpg`, `jpeg`, `gif`, `webp`, `svg`,
 and cross-site requests are refused. `/__mdv/*` is reserved for the viewer's own
 endpoints and can't be used as a page path.
 
+## Excalidraw scenes
+
+Like mermaid, ` ```excalidraw ` fenced blocks render client-side. The block
+body is either an Excalidraw scene or a shareable link:
+
+- **Scene JSON** — the contents of an `.excalidraw` file (`{"type":
+  "excalidraw", ..., "elements": [...]}`, with a non-empty `elements` array).
+  Rendered to an inline SVG with a transparent background:
+
+  ```markdown
+  ```excalidraw
+  {"type":"excalidraw","version":2,"elements":[...]}
+  ```
+  ```
+
+  Invalid JSON, a scene without elements, or a render failure leaves the block
+  as an ordinary code block — no broken diagram.
+
+- **Shareable link** — a single `http(s)://excalidraw.com/...` URL. Embedded as
+  a lazy-loaded iframe (`loading="lazy"`, `sandbox="allow-scripts
+  allow-same-origin"`):
+
+  ```markdown
+  ```excalidraw
+  https://excalidraw.com/#json=...
+  ```
+  ```
+
+When the scene lives in its own `.excalidraw` file, `mdv render` can pull it in
+with `src=` — the CLI reads the referenced file and inlines its contents as the
+block body before the document reaches the viewer (the viewer page cannot read
+the disk). The path resolves relative to the markdown file's directory, and a
+missing file fails the render naming the path:
+
+```markdown
+```excalidraw src=diagrams/flow.excalidraw
+```
+```
+
+Scene rendering loads `@excalidraw/excalidraw` from esm.sh on first use. If the
+library cannot load or the scene cannot render, the viewer shows the source.
+
 ## Getting Claude to use it automatically
 
 Claude won't use the viewer unless you tell it to. Add something like this to your `CLAUDE.md` (global or project-level):
@@ -155,6 +197,8 @@ the output would benefit from rich formatting, diagrams, or tables.
 Use Mermaid diagrams liberally to visualize architectures, flows, data models, and
 relationships. The viewer supports:
 - Mermaid diagrams (flowcharts, sequence, ERD, Gantt, etc.)
+- Excalidraw scenes — ```excalidraw blocks render inline SVGs, or embed an
+  excalidraw.com share link
 - Syntax-highlighted code blocks
 - KaTeX math ($inline$ and $$display$$)
 - Tables, blockquotes, task lists

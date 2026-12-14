@@ -3,7 +3,7 @@
 // shared port, same pages: the first command starts a detached host, and every
 // command after that is a client pushing renders at whichever process owns it.
 import { execFile, spawn } from "node:child_process";
-import { rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -187,7 +187,10 @@ async function render(file: string, viewPath: string, openTab: boolean): Promise
   const port = await resolveViewer(true);
   if (file === "-") {
     const tmp = path.join(process.cwd(), `.mdv-stdin-${process.pid}.md`);
-    await writeFile(tmp, await readStdin(), "utf8");
+    // Stdin's base dir is the working directory — same place the temp file
+    // lands, and what relative image paths resolve against.
+    const markdown = await inlineExcalidrawSrc(await readStdin(), process.cwd());
+    await writeFile(tmp, markdown, "utf8");
     try {
       await pushRender(port, tmp, viewPath, openTab);
     } finally {
@@ -195,7 +198,54 @@ async function render(file: string, viewPath: string, openTab: boolean): Promise
     }
     return;
   }
-  await pushRender(port, path.resolve(file), viewPath, openTab);
+  const absolute = path.resolve(file);
+  // Inlining may rewrite the content, so the pushed file is a sibling temp file
+  // in the markdown's own directory — that keeps relative image paths resolving
+  // the way authoring intended, without mutating the source.
+  const source = await readFile(absolute, "utf8");
+  const markdown = await inlineExcalidrawSrc(source, path.dirname(absolute));
+  if (markdown === source) {
+    await pushRender(port, absolute, viewPath, openTab);
+    return;
+  }
+  const tmp = path.join(path.dirname(absolute), `.mdv-inline-${process.pid}.md`);
+  await writeFile(tmp, markdown, "utf8");
+  try {
+    await pushRender(port, tmp, viewPath, openTab);
+  } finally {
+    await rm(tmp, { force: true });
+  }
+}
+
+// ` ```excalidraw src=<path> ` fences reference a scene file. The viewer page
+// cannot read the disk, so the CLI inlines the file's contents as the block
+// body before the markdown is pushed — the viewer sees an ordinary excalidraw
+// block and renders it client-side. Paths resolve against the markdown file's
+// own directory; a missing file fails, naming the path.
+async function inlineExcalidrawSrc(markdown: string, baseDir: string): Promise<string> {
+  const lines = markdown.split("\n");
+  let changed = false;
+  for (let i = 0; i < lines.length; i++) {
+    const fence = /^```\s*excalidraw\s+src=(\S+)\s*$/.exec(lines[i]);
+    if (!fence) continue;
+    const srcPath = path.resolve(baseDir, fence[1]);
+    let contents: string;
+    try {
+      contents = await readFile(srcPath, "utf8");
+    } catch {
+      throw new Error(`Cannot read excalidraw src file: ${srcPath}`);
+    }
+    // Find the closing fence (a line starting with ```); leave the block
+    // untouched if it is unterminated.
+    let close = i + 1;
+    while (close < lines.length && !lines[close].startsWith("```")) close++;
+    if (close === lines.length) continue;
+    // Rebuild with the file contents as the block body.
+    lines.splice(i + 1, close - i - 1, contents);
+    changed = true;
+    i = i + 1; // jump to the closing fence; the loop's ++ lands after it
+  }
+  return changed ? lines.join("\n") : markdown;
 }
 
 async function listPages(): Promise<void> {
